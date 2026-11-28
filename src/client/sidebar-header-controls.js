@@ -2,6 +2,7 @@ import { extensionAreas } from '../extensions/registry.js';
 import { ExtensionButtons } from '../ui/extension-controls.js';
 import { mountIcon } from '../ui/interface-icon.js';
 import { hasDockedTabs, openSidebar } from './sidebar-close.js';
+import { createSidebarSplitControls, splitDockPair } from './sidebar-split.js';
 
 const panelSelector = '[data-sidebar-right-panel]';
 const cornerSelector = '[data-conversation-header-corner]';
@@ -20,6 +21,15 @@ const watched = [panelSelector, cornerSelector, stripSelector, '[data-rightbar-c
 
 function length(style, property) {
   return Number.parseFloat(style[property]) || 0;
+}
+
+function conversationBackground(conversation) {
+  const content = conversation?.querySelector('[data-conversation-content]') ?? conversation;
+  for (let element = content; element; element = element.parentElement) {
+    const color = getComputedStyle(element).backgroundColor;
+    if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+  }
+  return '';
 }
 
 function hasSplitRoom({ strip, pane, split, chrome }) {
@@ -46,7 +56,7 @@ function hasSplitRoom({ strip, pane, split, chrome }) {
   return paneWidth / 2 - Math.max(0, paneWidth - stripWidth) >= fixed + (minTab || 100);
 }
 
-export function installSidebarHeaderControls(sidebar, preferences, floatDockHost) {
+export function installSidebarHeaderControls(sidebar, preferences, floatDockHost, mergePane) {
   const group = document.createElement('div');
   group.className = 'dwe-sidebar-header-controls';
   group.setAttribute('data-dwe-shortcuts-detached', '');
@@ -56,6 +66,9 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
   let fullscreenPanel;
   let observedHeader;
   let observedStrip;
+  let observedConversation;
+  let observedSidebarColumn;
+  let backdropDark;
   let anchor;
   let wideStrip;
   const nativeCanSplit = sidebar.canSplitPane;
@@ -74,6 +87,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const button = document.createElement('button');
     button.type = 'button';
     if (index === 0) button.setAttribute('data-dwe-sidebar-toggle-proxy', '');
+    if (index === 1) button.setAttribute('data-dwe-split-proxy', '');
     button.hidden = true;
     button.addEventListener('click', () => {
       if (index === 0) {
@@ -90,6 +104,40 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     group.append(button);
     return button;
   });
+  const paneControls = createSidebarSplitControls((session, paneId) => {
+    const merged = mergePane(session, paneId);
+    schedule();
+    return merged;
+  });
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const railAnimations = new Map();
+  let railSession;
+  function updateRailSplit(split, session, expanded) {
+    const changed = group.hasAttribute('data-dwe-rail-split') !== split;
+    if (!changed && session === railSession && expanded) return;
+    const startingPositions = changed && session === railSession && expanded && !reducedMotion.matches
+      ? [proxies[2], ...group.querySelectorAll('.dwe-shortcut-extensions > .dwe-extension-group'), floatDockHost]
+        .filter(node => node?.getClientRects().length)
+        .map(node => [node, node.getBoundingClientRect().top])
+      : [];
+    railSession = session;
+    for (const animation of railAnimations.values()) animation.cancel();
+    railAnimations.clear();
+    group.toggleAttribute('data-dwe-rail-split', split);
+    proxies[1].inert = split;
+    for (const [node, top] of startingPositions) {
+      const offset = top - node.getBoundingClientRect().top;
+      if (!offset) continue;
+      const animation = node.animate([{ translate: '0 ' + offset + 'px' }, { translate: '0 0px' }], {
+        duration: 220, easing: 'cubic-bezier(.2,.65,.2,1)',
+      });
+      railAnimations.set(node, animation);
+      animation.onfinish = () => {
+        if (railAnimations.get(node) === animation) railAnimations.delete(node);
+      };
+    }
+  }
+
   const extensionArea = extensionAreas.sidebarShortcuts;
   let extensionRoot;
   let extensionSession;
@@ -127,6 +175,34 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     group.style.setProperty('--dwe-shortcut-top', top + 'px');
     group.style.setProperty('--dwe-shortcut-right', right + 'px');
     group.style.setProperty('--dwe-shortcut-available-width', Math.max(toolSize, bounds.right - 8) + 'px');
+  }
+
+  function positionBackdrop(sidebarColumn, conversation, expanded, fullscreenBounds) {
+    const dark = document.body.hasAttribute('data-ds-dark-theme');
+    if (conversation !== observedConversation || dark !== backdropDark) {
+      group.style.setProperty('--dwe-shortcut-conversation-background', dark ? conversationBackground(conversation) : '');
+      backdropDark = dark;
+    }
+    if (conversation !== observedConversation) {
+      if (observedConversation) resize.unobserve(observedConversation);
+      if (conversation) resize.observe(conversation);
+      observedConversation = conversation;
+    }
+    if (sidebarColumn !== observedSidebarColumn) {
+      if (observedSidebarColumn) resize.unobserve(observedSidebarColumn);
+      if (sidebarColumn) resize.observe(sidebarColumn);
+      observedSidebarColumn = sidebarColumn;
+    }
+    const bounds = fullscreenBounds ?? conversation?.getBoundingClientRect();
+    const seam = expanded && sidebarColumn && bounds ? Math.min(bounds.right, sidebarColumn.getBoundingClientRect().left) : bounds?.right;
+    const width = bounds ? seam - bounds.left : 0;
+    const visible = width > 0 && bounds.height > 0;
+    group.toggleAttribute('data-dwe-shortcut-backdrop', visible);
+    if (!visible) return;
+    group.style.setProperty('--dwe-shortcut-backdrop-right', document.documentElement.clientWidth - seam + 'px');
+    group.style.setProperty('--dwe-shortcut-backdrop-top', bounds.top + 'px');
+    group.style.setProperty('--dwe-shortcut-backdrop-height', bounds.height + 'px');
+    group.style.setProperty('--dwe-shortcut-backdrop-available', width + 'px');
   }
 
   function showExpand() {
@@ -167,6 +243,12 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     );
     activePanel = panel;
     const expanded = sidebarIsVisible();
+    const panes = expanded && splitDockPair(sidebar.mountedSurface?.()?.layout);
+    const actions = panes && sidebar.actionsFor?.(session);
+    const split = Boolean(actions?.placeTab && actions.closeTab);
+    const splitIcon = split && (proxies[1].querySelector('svg') ?? panel.querySelector(splitSelector + ' svg'));
+    paneControls.sync(panel, session, split ? panes.map(pane => pane.id) : [], splitIcon);
+    updateRailSplit(split, session, expanded);
     const fullscreen = expanded && panel?.dataset.sidebarRightPanel === 'fullscreen';
     const railPanel = fullscreen ? panel : undefined;
     if (fullscreenPanel !== railPanel) {
@@ -175,9 +257,12 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       fullscreenPanel = railPanel;
     }
     group.toggleAttribute('data-dwe-shortcuts-fullscreen', Boolean(fullscreen));
-    if (railPanel) group.style.setProperty('--dwe-shortcut-panel-left', railPanel.getBoundingClientRect().left + 'px');
+    const railBounds = railPanel?.getBoundingClientRect();
+    if (railBounds) group.style.setProperty('--dwe-shortcut-panel-left', railBounds.left + 'px');
     else group.style.removeProperty('--dwe-shortcut-panel-left');
-    const conversation = panel?.closest('[data-rightbar-col]')?.previousElementSibling;
+    const sidebarColumn = panel?.closest('[data-rightbar-col]');
+    const conversation = sidebarColumn?.previousElementSibling;
+    positionBackdrop(fullscreen ? null : sidebarColumn, conversation, expanded, railBounds);
     let corner = conversation?.querySelector('header ' + cornerSelector);
     if (session && !expanded && !corner?.querySelector(expandSelector)) {
       corner = [...document.querySelectorAll(cornerSelector)].find(node => node.getClientRects().length
@@ -232,8 +317,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     }
     for (const [index, button] of proxies.entries()) {
       const source = sources[index];
-      button.hidden = !source;
-      if (!source) continue;
+      button.hidden = !source && !(index === 1 && split);
+      if (!source || (index === 1 && split)) continue;
       const label = source.getAttribute('aria-label') || '';
       const shortcut = source.getAttribute('aria-keyshortcuts');
       const reason = source.disabled ? source.parentElement?.getAttribute('aria-label') : null;
@@ -264,8 +349,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
 
   const resize = new ResizeObserver(schedule);
   const observer = new MutationObserver(records => {
-    if (records.some(({ target, addedNodes, removedNodes }) => target instanceof Element && !group.contains(target) &&
-      (target.closest(watched) || [...addedNodes, ...removedNodes].some(node =>
+    if (records.some(({ target, attributeName, addedNodes, removedNodes }) => target instanceof Element && !group.contains(target) &&
+      (attributeName === 'data-ds-dark-theme' || target.closest(watched) || [...addedNodes, ...removedNodes].some(node =>
         node instanceof Element && (node.matches(watched) || node.querySelector(watched)))))) schedule();
   });
   observer.observe(document.body, {
@@ -273,7 +358,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     attributes: true,
     attributeFilter: ['disabled', 'hidden', 'aria-label', 'aria-keyshortcuts', 'aria-pressed', 'aria-expanded', 'data-sidebar-right-panel',
       'data-sidebar-right-open', 'data-dockkit-split-blocked', 'data-sidebar-right-mode',
-      'data-rightbar-collapsed', 'data-rightbar-fullscreen', 'aria-hidden', 'inert'],
+      'data-rightbar-collapsed', 'data-rightbar-fullscreen', 'aria-hidden', 'inert', 'data-ds-dark-theme'],
   });
   const stop = sidebar.mounted.subscribe(schedule);
   const stopTabs = sidebar.openTabs?.subscribe(schedule);
@@ -287,6 +372,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     window.removeEventListener('resize', schedule);
     cancelAnimationFrame(frame);
     extensionRoot?.unmount();
+    paneControls.sync();
+    updateRailSplit(false, undefined, false);
     clear();
     group.remove();
     if (sidebar.canSplitPane === canSplitPane) sidebar.canSplitPane = nativeCanSplit;

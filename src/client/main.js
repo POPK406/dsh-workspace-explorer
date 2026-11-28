@@ -10,6 +10,7 @@ import { explorerCss } from '../ui/styles.js';
 import { scrollHorizontally } from '../ui/horizontal-wheel.js';
 import { localPath, parentOf, pathKey, pathName, resourceAddress, samePath, sessionFilePath, underPath } from '../ui/navigation.js';
 import { localHomeLabel, supportedPlatform } from '../ui/platform.js';
+import { isDesktopFilesPage } from '../desktop-capability.js';
 import { renameFavorites } from '../ui/favorites.js';
 import { beginPreviewTabDrag, insertPaths, sendComposerFiles, installConversationPathDrop } from '../ui/composer-drop.js';
 import { insertPreviewQuote } from '../ui/preview-quote.js';
@@ -27,6 +28,7 @@ import { installEmptySidebarRecovery, installSidebarClose, ordinaryTabs, protect
 import { installSidebarFade } from './sidebar-fade.js';
 import { installSidebarTabInteractions } from './sidebar-tab-drag.js';
 import { installSidebarHeaderControls } from './sidebar-header-controls.js';
+import { mergeSidebarPane } from './sidebar-split.js';
 import { beginNativePreviewDockDrag, captureSidebarPlacement, restoreSidebarPlacement } from './preview-windows.js';
 import { canReturnToBrowser, collectionKey, createPreviewCollections, isCollectionAddress, isPreviewTab, newCollectionAddress, normalizePreviewFile, PREVIEW_KIND } from './preview-collections.js';
 import { installDesktopPreviewDrop } from './preview-drop.js';
@@ -87,8 +89,7 @@ function CardIcon({ size = 26, className, computer = false }) {
 
 
 function apply(ctx) {
-  if (location.protocol !== 'dsh-app:' || location.hostname !== 'app') return;
-  if (!supportedPlatform) return;
+  if (!supportedPlatform || !isDesktopFilesPage(location)) return;
   const preferences = createPreferences();
   function Settings() { return h(ExplorerPreferences, { preferences }); }
   function SettingsIcon({ size = 16 }) { return icon('settings-explorer', size); }
@@ -1882,7 +1883,16 @@ function apply(ctx) {
       const disposeSidebarRecovery = installEmptySidebarRecovery(sidebar, () => projecting || detached);
       const disposeSidebarFade = installSidebarFade(sidebar);
       const disposeSidebarTabInteractions = installSidebarTabInteractions(sidebar.mounted, preferences);
-      const disposeSidebarHeaderControls = installSidebarHeaderControls(sidebar, preferences, floatDockHost);
+      const disposeSidebarHeaderControls = installSidebarHeaderControls(sidebar, preferences, floatDockHost, (sessionId, paneId) => {
+        if (projecting || detached) return false;
+        projecting = true;
+        try {
+          return mergeSidebarPane(sidebar, sessionId, paneId);
+        } finally {
+          projecting = false;
+          syncTabs();
+        }
+      });
       const disposeFloatQuickMinimize = floatDock.installQuickMinimize(() => preferences.get().quickFloatMinimize);
       const disposeExtensions = installExtensionEffects(preferences);
       const disposeTabs = sidebar.openTabs.subscribe(syncTabs);

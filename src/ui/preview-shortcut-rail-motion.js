@@ -40,12 +40,17 @@ function expandedBounds(slot, rect, fullscreen) {
   const labelWidth = (label.offsetWidth - actions.offsetWidth + extra) * scale;
   const right = fullscreen ? rect.right + gap + labelWidth : rect.left - gap;
   const labelLeft = right - labelWidth;
-  const inset = parseFloat(getComputedStyle(label).borderRightWidth) + parseFloat(getComputedStyle(close).marginRight);
+  const labelStyle = getComputedStyle(label);
+  const closeStyle = getComputedStyle(close);
+  const inset = fullscreen
+    ? parseFloat(labelStyle.borderLeftWidth) + parseFloat(closeStyle.marginLeft)
+    : parseFloat(labelStyle.borderRightWidth) + parseFloat(closeStyle.marginRight);
   const width = close.offsetWidth * scale;
   const height = close.offsetHeight * scale;
+  const closeLeft = fullscreen ? labelLeft + inset * scale : right - inset * scale - width;
   return {
     left: Math.min(rect.left, labelLeft), right: Math.max(rect.right, right),
-    close: { left: right - inset * scale - width, top: rect.top + (rect.height - height) / 2, width, height },
+    close: { left: closeLeft, top: rect.top + (rect.height - height) / 2, width, height },
   };
 }
 
