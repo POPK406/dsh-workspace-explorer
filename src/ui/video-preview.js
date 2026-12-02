@@ -4,7 +4,7 @@ import { MediaProgress, mediaButton, mediaIcon } from './media-controls.js';
 import { formatSize } from './file-size.js';
 import { bufferMediaSource, mediaCanSeek, openMediaSource, releaseMediaSource } from './media-source.js';
 
-const { createElement: h, useEffect, useId, useLayoutEffect, useRef, useState } = react;
+const { createElement: h, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } = react;
 
 function VideoPlaybackBar({ playback, seek, play }) {
   const dock = useRef(null);
@@ -28,7 +28,7 @@ function VideoPlaybackBar({ playback, seek, play }) {
     mediaButton(toggle, label, play, 'dwe-video-toggle')));
 }
 
-export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onReady }) {
+export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onReady, onMediaSize }) {
   const player = useRef(null);
   const restorePlayback = useRef(null);
   const infoId = useId();
@@ -42,10 +42,18 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
 
+  const fit = useCallback((width, height) => {
+    if (!width || !height) return;
+    setAspect(width / height);
+    onMediaSize?.(width, height);
+  }, [onMediaSize]);
+
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]);
-    void makeThumbnail(file.absolute, mime, signal, root, true, beforePresent).then(image => {
+    void makeThumbnail(file.absolute, mime, signal, root, true, beforePresent, (width, height) => {
+      if (!player.current?.videoWidth) fit(width, height);
+    }).then(image => {
       if (!signal.aborted) setPoster(image);
     }).catch(async () => {
       await beforePresent?.();
@@ -57,7 +65,7 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
       }, () => {});
     }
     return () => controller.abort();
-  }, [file.absolute, file.size, root, mime, beforePresent, onReady]);
+  }, [file.absolute, file.size, root, mime, beforePresent, onReady, fit]);
 
   useEffect(() => {
     if (!started) return;
@@ -77,10 +85,6 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
     });
     return () => { controller.abort(); releaseMediaSource(opened); };
   }, [file.absolute, mime, root, started, useBuffer]);
-
-  function fit(width, height) {
-    if (width && height) setAspect(width / height);
-  }
 
   function recover(video, current, playing) {
     restorePlayback.current = { current, playing, url: source?.url };
@@ -157,11 +161,7 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
   return h('div', { className: 'dwe-video-viewport', 'aria-label': '视频预览', style: { '--dwe-video-aspect': aspect } },
     h('div', { className: 'dwe-video-stage' },
       poster && !ready && h('img', { className: 'dwe-video-frame', src: poster, alt: '', draggable: false,
-        onLoad: event => {
-          const image = event.currentTarget;
-          if (!player.current?.videoWidth) fit(image.naturalWidth, image.naturalHeight);
-          onReady?.();
-        }, onError: onReady }),
+        onLoad: onReady, onError: onReady }),
       source && h('video', {
         ref: player, className: 'dwe-video-frame', src: source.url, playsInline: true, autoPlay: !useBuffer,
         'data-ready': ready || undefined,

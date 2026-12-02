@@ -139,6 +139,38 @@ function animateFlight(face, source, target, impulse) {
   };
 }
 
+export function animateShortcutArrival(locate, finished) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    finished();
+    return;
+  }
+  const deadline = performance.now() + 650;
+  let frame;
+  let animation;
+  let done = false;
+
+  function cancel() {
+    if (done) return;
+    done = true;
+    cancelAnimationFrame(frame);
+    animation?.cancel();
+    finished();
+  }
+
+  function present(now) {
+    const element = locate()?.element;
+    if (element?.animate) {
+      animation = element.animate([{ scale: '.96' }, { scale: '1' }], { duration: 100, easing: 'ease-out' });
+      animation.onfinish = animation.oncancel = cancel;
+    } else if (now < deadline) {
+      frame = requestAnimationFrame(present);
+    } else cancel();
+  }
+
+  frame = requestAnimationFrame(present);
+  return cancel;
+}
+
 export function releaseShortcut(badge, face, destination, velocity, open, locate, estimate, finished) {
   let visual;
   let observer;

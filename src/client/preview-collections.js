@@ -214,6 +214,20 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
       tab.sessionId === sessionId && tab.kind === PREVIEW_KIND && isCollectionAddress(tab.contentId));
   }
 
+  function floatDockedPreview(sessionId, tabId, keepCollapsed) {
+    const layout = sidebar.mountedSurface?.()?.layout;
+    const docked = Object.values(layout?.nodes ?? {}).some(pane => pane.host === 'dock' && pane.tabs.includes(tabId));
+    if (!docked) return;
+    // Some DSH hosts open the resource in the dock even with destination: 'float'.
+    const actions = sidebar.actionsFor?.(sessionId);
+    if (actions?.floatTab) actions.floatTab(sessionId, tabId);
+    else sidebar.float?.(tabId);
+    const floated = sidebar.mountedSurface?.()?.layout;
+    if (keepCollapsed && floated?.expanded && floated.floats?.some(id => floated.nodes[id]?.tabs.includes(tabId))) {
+      actions?.setExpanded?.(sessionId, false);
+    }
+  }
+
   function open(entry, sessionId, targets, paneId, {
     focus = true, allowEmpty = false, floating = false, keepEmptyFloat = false, rebind = false,
   } = {}) {
@@ -229,11 +243,13 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
     let existing = findNativeTab();
     try {
       if (!existing) {
+        const keepCollapsed = floating && sidebar.mountedSurface?.()?.layout?.expanded === false;
         if (floating) sidebar.openResource(entry.address, { kind: PREVIEW_KIND, destination: 'float' });
         else if (entry.address === collectionAddress && sidebar.openTab) sidebar.openTab(PREVIEW_KIND, { paneId });
         else openBeside(entry.address, { kind: PREVIEW_KIND, paneId });
         existing = findNativeTab();
         if (!existing) return false;
+        if (floating) floatDockedPreview(sessionId, existing.tabId ?? existing.id, keepCollapsed);
       }
       entry.tabId = existing.tabId ?? existing.id;
       if (focus) {

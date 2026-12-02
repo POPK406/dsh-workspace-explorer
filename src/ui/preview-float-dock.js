@@ -2,7 +2,7 @@ import { FileMenu } from './file-menu.js';
 import { fileIcon } from './file-icon.js';
 import { icon } from './interface-icon.js';
 import { shortcutDropTarget } from './preview-shortcut-drop.js';
-import { releaseShortcut, shortcutReleaseVelocity } from './preview-shortcut-release.js';
+import { animateShortcutArrival, releaseShortcut, shortcutReleaseVelocity } from './preview-shortcut-release.js';
 import { createTabDragIcon } from './drag-icon.js';
 import { createShortcutRailMotion } from './preview-shortcut-rail-motion.js';
 
@@ -201,9 +201,10 @@ function DockShortcut({ dock, entry, floating, displayed, windowMode, openMenu, 
       }
       event.preventDefault();
       positionBadge(event);
-      badge.element.toggleAttribute('data-dwe-shortcut-open-zone', mode === 'window' || mode === 'sidebar');
+      const motionEnabled = dock.motionEnabled();
+      badge.element.toggleAttribute('data-dwe-shortcut-open-zone', motionEnabled && (mode === 'window' || mode === 'sidebar'));
       badge.element.toggleAttribute('data-dwe-shortcut-label-right', event.clientX < 150);
-      const nextLabel = mode === 'window' ? '小窗打开'
+      const nextLabel = !motionEnabled ? '' : mode === 'window' ? '小窗打开'
         : mode === 'sidebar' ? (destination.paneId ? '在此窗格打开' : '右侧栏打开')
         : mode === 'reorder' ? '调整顺序' : '';
       if (nextLabel !== labelText) label.textContent = labelText = nextLabel;
@@ -213,9 +214,10 @@ function DockShortcut({ dock, entry, floating, displayed, windowMode, openMenu, 
         insertion = nextInsertion;
         insertion?.node.setAttribute('data-dwe-float-insert', insertion.after ? 'after' : 'before');
       }
-      if (highlightedPane !== destination?.node) {
+      const nextPane = motionEnabled ? destination?.node : undefined;
+      if (highlightedPane !== nextPane) {
         highlightedPane?.removeAttribute('data-dwe-shortcut-drop');
-        highlightedPane = destination?.node;
+        highlightedPane = nextPane;
         highlightedPane?.setAttribute('data-dwe-shortcut-drop', '');
       }
     }
@@ -234,8 +236,17 @@ function DockShortcut({ dock, entry, floating, displayed, windowMode, openMenu, 
         }
         badge = undefined;
         cancel();
-        const velocity = shortcutReleaseVelocity(samples, event.timeStamp);
         dock.startShortcutRelease(finished => {
+          const locate = point => getDropPreview(entry, point);
+          if (!dock.motionEnabled()) {
+            released.dispose();
+            if (session === getSessionId() && drop(entry, destination)) {
+              return animateShortcutArrival(() => locate(destination), finished);
+            }
+            finished();
+            return;
+          }
+          const velocity = shortcutReleaseVelocity(samples, event.timeStamp);
           const load = prepareShortcutLoad?.(entry);
           const finish = () => {
             try { load?.finish(); } finally { finished(); }
@@ -244,7 +255,7 @@ function DockShortcut({ dock, entry, floating, displayed, windowMode, openMenu, 
             if (session !== getSessionId()) return false;
             if (movesSurface) load?.park();
             return drop(entry, point);
-          }, point => getDropPreview(entry, point), point => getDropPreview(entry, point, true), finish);
+          }, locate, point => getDropPreview(entry, point, true), finish);
         });
         return;
       }
@@ -305,15 +316,17 @@ function AddFloatButton({ onClick }) {
       : h('path', { d: 'M8 2V14M2 8H14', stroke: 'currentColor', fill: 'none' })));
 }
 
-export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, drop, move, inlineShortcutWindow, getSessionId, getDropPreview, prepareShortcutLoad }) {
+export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, drop, move, inlineShortcutWindow,
+  getSessionId, getDropPreview, prepareShortcutLoad, motionEnabled,
+}) {
   useSyncExternalStore(dock.subscribe, dock.getSnapshot);
   const [menu, setMenu] = useState();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   const rail = useRef(null);
   useLayoutEffect(() => {
-    rail.current = createShortcutRailMotion(host);
+    rail.current = createShortcutRailMotion(host, motionEnabled);
     return () => { rail.current.dispose(); rail.current = null; };
-  }, [host]);
+  }, [host, motionEnabled]);
   const rows = [...shortcuts].sort((a, b) => (a.entry.window?.shortcutOrder ?? Infinity) - (b.entry.window?.shortcutOrder ?? Infinity));
   const entries = rows.map(({ entry }) => entry);
   function closeShortcut(entry, mode, event) {

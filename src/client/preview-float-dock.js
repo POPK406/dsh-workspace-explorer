@@ -1,18 +1,23 @@
 import { createPreviewShortcutMotion } from './preview-shortcut-motion.js';
+import { installPreviewFloatBackdrop } from './preview-float-backdrop.js';
 
 const motionAttribute = 'data-dwe-float-motion';
 const collapsingAttribute = 'data-dwe-float-collapsing';
 
-export function createPreviewFloatDock({ focus, close, persist, pin }) {
+export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, motionEnabled }) {
   const windows = new Map();
   const slots = new WeakMap();
   const listeners = new Set();
   let releaseShortcut;
+  let scheduleBackdrop;
+  let resumeBackdrop;
+  let forceBackdrop;
   let revision = 0;
   let order = Date.now();
+  const playFullMotion = () => motionEnabled() && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const dockedLabel = entry => entry.host?.querySelector('[data-dwe-docked-preview] .dwe-preview-drag');
   const shortcutMotion = createPreviewShortcutMotion((entry, destination) => destination === 'shortcut'
-    ? slots.get(entry)?.querySelector('.dwe-float-dock-button') : dockedLabel(entry), publish);
+    ? slots.get(entry)?.querySelector('.dwe-float-dock-button') : dockedLabel(entry), publish, playFullMotion);
 
   function publish() {
     revision++;
@@ -41,8 +46,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin }) {
   }
 
   function animate(window, source, destination) {
-    if (!source?.width || !source.height || !destination?.width || !destination.height
-        || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!source?.width || !source.height || !destination?.width || !destination.height) {
       cancelMotion(window);
       return;
     }
@@ -66,6 +70,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin }) {
     window.entry.window = state;
     apply(window);
     persist(window.entry);
+    scheduleBackdrop?.();
   }
 
   function canMinimize(window) {
@@ -74,22 +79,100 @@ export function createPreviewFloatDock({ focus, close, persist, pin }) {
 
   function minimize(window) {
     const { element, entry } = window;
-    const source = element.getBoundingClientRect();
+    const source = playFullMotion() ? element.getBoundingClientRect() : undefined;
     if (entry.unpinned) pin(entry);
+    onMinimize?.(entry);
     cancelMotion(window);
-    element.setAttribute(motionAttribute, '');
-    window.slot?.setAttribute(collapsingAttribute, '');
+    if (source) {
+      element.setAttribute(motionAttribute, '');
+      window.slot?.setAttribute(collapsingAttribute, '');
+    }
     setState(window, { ...entry.window, dockOrder: ++order,
       minimizedFromInline: entry.window?.restoreToInline || entry.window?.minimizedFromInline });
-    window.frame = requestAnimationFrame(() => animate(window, source, window.slot?.getBoundingClientRect()));
+    if (source) window.frame = requestAnimationFrame(() => animate(window, source, window.slot?.getBoundingClientRect()));
+  }
+
+  function connectInput({ entry, element }) {
+    const lifetime = new AbortController();
+    const options = { capture: true, signal: lifetime.signal };
+    let frameInput;
+    let frameDocument;
+    let officeFrame;
+
+    function canInteract(event) {
+      return !element.inert && (event.currentTarget === element || element.contains(officeFrame));
+    }
+
+    function interact(event) {
+      if (canInteract(event)) resumeBackdrop?.();
+    }
+
+    function press(event) {
+      if (!event.isPrimary || !canInteract(event)) return;
+      focus(entry);
+      resumeBackdrop?.();
+    }
+
+    function bindInput(target, options) {
+      target.addEventListener('pointerdown', press, options);
+      target.addEventListener('keydown', interact, options);
+      target.addEventListener('wheel', interact, { ...options, passive: true });
+    }
+
+    function bindOfficeFrame(frame) {
+      const nextDocument = frame?.contentDocument;
+      if (frameDocument === nextDocument) return;
+      officeFrame = frame;
+      frameInput?.abort();
+      frameDocument = nextDocument;
+      if (!nextDocument) return;
+      frameInput = new AbortController();
+      bindInput(nextDocument, { capture: true, signal: frameInput.signal });
+    }
+
+    bindInput(element, options);
+    bindOfficeFrame(element.querySelector('.dwe-office-frame'));
+    element.addEventListener('load', event => {
+      if (event.target instanceof HTMLIFrameElement && event.target.matches('.dwe-office-frame')) {
+        bindOfficeFrame(event.target);
+      }
+    }, options);
+    // Sandboxed HTML documents report focus through their iframe in the parent.
+    window.addEventListener('blur', () => queueMicrotask(() => {
+      if (lifetime.signal.aborted || element.inert) return;
+      const frame = document.activeElement;
+      if (!frame?.matches('.dwe-html-preview') || !element.contains(frame)) return;
+      focus(entry);
+      resumeBackdrop?.();
+    }), options);
+
+    return () => {
+      lifetime.abort();
+      frameInput?.abort();
+    };
   }
 
   return {
+    motionEnabled,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     getSnapshot: () => revision,
+    installBackdrop(readSurface) {
+      const backdrop = installPreviewFloatBackdrop(windows, readSurface);
+      scheduleBackdrop = backdrop.schedule;
+      resumeBackdrop = backdrop.resume;
+      forceBackdrop = backdrop.showFor;
+      return () => {
+        scheduleBackdrop = undefined;
+        resumeBackdrop = undefined;
+        forceBackdrop = undefined;
+        backdrop.dispose();
+      };
+    },
+    refreshBackdrop() { scheduleBackdrop?.(); },
+    showBackdrop(entry) { forceBackdrop?.(entry); },
     startShortcutRelease(start) {
       cancelShortcutRelease();
       const current = {};
@@ -114,6 +197,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin }) {
     clearShortcutFlights() {
       cancelShortcutRelease();
       shortcutMotion.clear();
+    },
+    stopMotion() {
+      cancelShortcutRelease();
+      shortcutMotion.clear();
+      for (const window of windows.values()) cancelMotion(window);
     },
     installQuickMinimize(getMode) {
       const lifetime = new AbortController();
@@ -145,13 +233,17 @@ export function createPreviewFloatDock({ focus, close, persist, pin }) {
       const shortcutOrder = entry.window?.shortcutOrder ?? entry.window?.dockOrder ?? ++order;
       order = Math.max(order, shortcutOrder);
       element.setAttribute('data-dwe-file-preview-float', '');
+      const disconnectInput = connectInput(window);
       setState(window, { ...entry.window, shortcutOrder });
+      if (!element.inert && !entry.window?.maximized) resumeBackdrop?.();
       publish();
       return () => {
+        disconnectInput();
         if (windows.get(entry) !== window) return;
         cancelMotion(window);
         delete entry.floatControls;
         windows.delete(entry);
+        scheduleBackdrop?.();
         for (const name of ['data-dwe-file-preview-float', 'data-dwe-float-minimized', 'data-dwe-float-maximized']) {
           element.removeAttribute(name);
         }
@@ -182,6 +274,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin }) {
       if (window) {
         cancelMotion(window);
         apply(window);
+        scheduleBackdrop?.();
         publish();
       }
     },
@@ -201,17 +294,19 @@ export function createPreviewFloatDock({ focus, close, persist, pin }) {
     restore(entry, state, { animate: playMotion = true } = {}) {
       const window = windows.get(entry);
       if (!window) return;
+      resumeBackdrop?.();
       if (entry.window?.dockOrder === undefined) {
         focus(entry);
         return;
       }
-      const source = window.element.hasAttribute(motionAttribute) ? window.element.getBoundingClientRect()
-        : window.slot?.getBoundingClientRect();
+      const animateRestore = playMotion && playFullMotion();
+      const source = animateRestore && (window.element.hasAttribute(motionAttribute) ? window.element.getBoundingClientRect()
+        : window.slot?.getBoundingClientRect());
       cancelMotion(window);
-      if (playMotion) window.element.setAttribute(motionAttribute, '');
+      if (animateRestore) window.element.setAttribute(motionAttribute, '');
       setState(window, { ...entry.window, ...state, dockOrder: undefined });
       focus(entry);
-      if (playMotion) animate(window, source, window.element.getBoundingClientRect());
+      if (animateRestore) animate(window, source, window.element.getBoundingClientRect());
       publish();
     },
     close(list, entry, mode) {

@@ -33,7 +33,7 @@ function waitForFrame(media, event, signal) {
   });
 }
 
-export async function makeThumbnail(path, type, signal, root, poster = false, beforeDraw) {
+export async function makeThumbnail(path, type, signal, root, poster = false, beforeDraw, onSourceSize) {
   const { url } = await disks.thumbnail(path, signal, root);
   signal.throwIfAborted();
   const video = type.startsWith('video/');
@@ -53,6 +53,7 @@ export async function makeThumbnail(path, type, signal, root, poster = false, be
     const width = video ? media.videoWidth : media.naturalWidth;
     const height = video ? media.videoHeight : media.naturalHeight;
     if (!width || !height) throw new Error('缩略图为空');
+    onSourceSize?.(width, height);
     const [maxWidth, maxHeight] = poster ? [640, 360] : [192, 136];
     const scale = Math.min(maxWidth / width, maxHeight / height, poster ? 1 : Infinity);
     const canvas = document.createElement('canvas');

@@ -70,34 +70,37 @@ function PreviewCover({ file, root, label, start }) {
         h('div', { className: 'dwe-cover-size' }, formatSize(size ?? resolvedSize)))));
 }
 
-function ImagePreview({ url, name, onError, onReady }) {
+function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
   const scroll = useRef(null);
   useMediaViewport(scroll);
   return h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': '图片预览' },
     h('img', {
       className: 'dwe-image', src: url, alt: name, draggable: false, 'data-dwe-zoom-surface': '',
-      onLoad: onReady, onError,
+      onLoad: ({ currentTarget: image }) => {
+        onMediaSize?.(image.naturalWidth, image.naturalHeight);
+        onReady?.();
+      }, onError,
     }));
 }
 
 export function Preview({ file, root, openImmediately = false, confirmed = openImmediately,
-  onConfirm, onRestore, sendQuote, pdfPosition, beforePresent, onReady,
+  onConfirm, onRestore, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize,
 }) {
   const dot = file.name.lastIndexOf('.');
   const extension = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : '';
   const mediaType = thumbnailType(file.name);
   if (mediaType?.startsWith('video/')) {
-    return h(VideoPreview, { file, root, mime: mediaType, onConfirm, beforePresent, onReady });
+    return h(VideoPreview, { file, root, mime: mediaType, onConfirm, beforePresent, onReady, onMediaSize });
   }
   const audio = audioType(file.name);
   if (audio) {
     return h(MusicPreview, { file, root, mime: audio, onRestore, beforePresent, onReady });
   }
   return h(FilePreview, { file, root, openImmediately, confirmed, onConfirm, extension, mime: mediaType,
-    sendQuote, pdfPosition, beforePresent, onReady });
+    sendQuote, pdfPosition, beforePresent, onReady, onMediaSize });
 }
 
-function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extension, mime, sendQuote, pdfPosition, beforePresent, onReady }) {
+function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extension, mime, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize }) {
   const [result, setResult] = useState({ kind: 'loading' });
   const isHtml = extension === 'html' || extension === 'htm';
   const definition = previewDefinitions.find(entry => entry.extensions.includes(extension));
@@ -179,7 +182,7 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
       return h(PdfPreview, { source: result.source, standalone: openImmediately, position: pdfPosition, beforePresent, onReady });
     case 'image':
       return h(ImagePreview, {
-        url: result.source.url, name: file.name, onReady,
+        url: result.source.url, name: file.name, onReady, onMediaSize,
         onError: () => setResult({ kind: 'unavailable' }),
       });
     case 'unavailable':

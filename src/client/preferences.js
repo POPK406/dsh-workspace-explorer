@@ -16,8 +16,9 @@ export const buttonDisplays = {
 };
 
 export const conversationFileViews = {
-  split: '文件位置和预览',
-  full: '全屏文件预览',
+  split: '右侧栏文件位置与预览',
+  full: '右侧栏全屏预览',
+  window: '使用小窗打开',
 };
 
 export const fileDoubleClickActions = {
@@ -60,13 +61,17 @@ const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none'
 function normalize(value) {
   const fileDoubleClick = Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick) ? value.fileDoubleClick : 'preview';
   const oldInlineAction = fileDoubleClick === 'preview' ? 'window' : fileDoubleClick === 'fullscreen' ? 'maximized' : 'sidebar';
+  const previewFloatPercent = Number(value?.previewFloatPercent);
   return {
     tabScope: Object.hasOwn(tabScopes, value?.tabScope) ? value.tabScope : 'global',
     conversationFileView: Object.hasOwn(conversationFileViews, value?.conversationFileView) ? value.conversationFileView : 'split',
+    previewFloatPercent: Number.isInteger(previewFloatPercent) && previewFloatPercent >= 10 && previewFloatPercent <= 100
+      ? previewFloatPercent : 30,
     fileDoubleClick,
     inlinePreviewAction: Object.hasOwn(inlinePreviewActions, value?.inlinePreviewAction)
       ? value.inlinePreviewAction : oldInlineAction,
     quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'composer',
+    motionEnabled: value?.motionEnabled !== false,
     initialSidebarPercent: Number.isInteger(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
       ? Number(value.initialSidebarPercent) : 30,
     newTabPreviewOpen: value?.newTabPreviewOpen !== false,

@@ -135,7 +135,7 @@ function drawCompositedFlight(flight, target) {
   return animations;
 }
 
-export function createPreviewShortcutMotion(getTarget, publish) {
+export function createPreviewShortcutMotion(getTarget, publish, playMotion) {
   const flights = new Map();
 
   function remove(entry) {
@@ -160,7 +160,7 @@ export function createPreviewShortcutMotion(getTarget, publish) {
     },
     cancel,
     returnToInline(entry, button, label, finish) {
-      if (!button?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+      if (!button?.animate || !playMotion()) return false;
       const source = measure(button);
       const target = measure(label);
       if (!source || !target) return false;
@@ -200,7 +200,7 @@ export function createPreviewShortcutMotion(getTarget, publish) {
       publish();
     },
     start(entry, element, destination, { holdSource = false } = {}) {
-      if (!element?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (!element?.animate || !playMotion()) return;
       const source = measure(element);
       if (!source) return;
       remove(entry);

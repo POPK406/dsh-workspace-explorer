@@ -54,7 +54,7 @@ function expandedBounds(slot, rect, fullscreen) {
   };
 }
 
-export function createShortcutRailMotion(host) {
+export function createShortcutRailMotion(host, motionEnabled) {
   let delay;
   let heldPoint;
   let pending;
@@ -63,10 +63,15 @@ export function createShortcutRailMotion(host) {
   const exits = new Set();
   const shifts = new Map();
 
+  function showLabels() {
+    host.setAttribute('data-dwe-shortcut-labels-open', '');
+  }
+
   function enter(event) {
-    if (heldPoint || event.pointerType === 'touch') return;
+    if (heldPoint || event?.pointerType === 'touch') return;
     clearTimeout(delay);
-    delay = setTimeout(() => host.setAttribute('data-dwe-shortcut-labels-open', ''), 100);
+    if (motionEnabled) delay = setTimeout(showLabels, 60);
+    else showLabels();
   }
 
   function leave() {
@@ -131,13 +136,15 @@ export function createShortcutRailMotion(host) {
   host.addEventListener('pointerenter', enter);
   host.addEventListener('pointerleave', leave);
   window.addEventListener('blur', blur);
+  if (host.matches(':hover')) enter();
   return {
     hold(event) {
-      if (!event?.detail || !host.hasAttribute('data-dwe-shortcut-labels-open')) return;
+      if (!motionEnabled || !event?.detail || !host.hasAttribute('data-dwe-shortcut-labels-open')) return;
       heldPoint = { x: event.clientX, y: event.clientY };
       window.addEventListener('pointermove', resume, true);
     },
     captureClose(addresses) {
+      if (!motionEnabled) return;
       const rows = readSlots(host);
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
       pending ??= { closing: new Map() };

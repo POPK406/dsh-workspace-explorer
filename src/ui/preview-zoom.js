@@ -158,7 +158,8 @@ export function useMediaViewport(viewport) {
       height = view.height - inset;
       measurePosition(view, inset);
       const ratio = image.naturalWidth / image.naturalHeight || 1;
-      fitWidth = Math.min(image.naturalWidth, width, height * ratio);
+      const smallWindow = element.closest('[data-dwe-file-preview-float]:not([data-dwe-float-maximized])');
+      fitWidth = Math.min(smallWindow ? Infinity : image.naturalWidth, width, height * ratio);
       fitHeight = fitWidth / ratio;
       image.style.setProperty('--dwe-fit-width', fitWidth + 'px');
       setOffset();

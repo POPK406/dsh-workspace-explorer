@@ -2,9 +2,9 @@
 
 在 DeepSeek Harness 桌面端浏览本机文件、整理资料和预览文档。**适配 Windows、macOS 和兼容的 Linux 桌面宿主，支持在独立窗口中预览文件。** 你可以继续在文件列表里查找、复制或整理文件，同时在另一栏或浮窗里阅读文档、看图或播放媒体。
 
-[下载 1.3.3](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v1.3.3) · [版本记录](CHANGELOG.md)
+[下载 1.3.4](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v1.3.4) · [版本记录](CHANGELOG.md)
 
-1.3.3 支持从任一栏取消分栏，并将其标签合并到另一栏。此版本也修复了兼容的 DSH Tauri 桌面页面缺少插件入口的问题，并为侧列快捷键的文件名标签加入背景模糊。
+1.3.4 新增从会话居中打开文件小窗，可按 DSH 窗口面积设定小窗大小，并按需关闭快捷键和预览切换动画。图片和视频会按画面比例适配小窗。
 
 ## 文件预览方式
 

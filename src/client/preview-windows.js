@@ -1,5 +1,10 @@
 import { isCollectionAddress } from './preview-collections.js';
 
+export function isFloatingPane(panel, layout) {
+  // Some DSH versions expose only the pane ID in the tab slot.
+  return panel.isFloating ?? (layout?.nodes[panel.id]?.host === 'float');
+}
+
 export function beginNativePreviewDockDrag(source, tabId, pointer) {
   const surface = source.closest('[data-dockkit-surface]');
   const nativeTab = tabId && surface?.querySelector('[data-dockkit-tab="' + CSS.escape(tabId) + '"]');
