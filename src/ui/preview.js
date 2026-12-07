@@ -115,7 +115,9 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
   const onQuote = sendQuote && (selection => sendQuote(file, selection));
 
   useEffect(() => {
-    if (waiting || isText || isOffice) return;
+    // Markdown reads through MarkdownFilePreview; asking the image service for
+    // a .md only produces a failed request and an early unavailable state.
+    if (waiting || isText || isOffice || isMarkdown) return;
     const controller = new AbortController();
     const signal = controller.signal;
     let objectUrl;
@@ -154,11 +156,13 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       if (previewTicket) void disks.releasePreview(previewTicket);
     };
-  }, [file.absolute, root, waiting, Body, isDocument, isHtml, isText, isOffice, beforePresent]);
+  }, [file.absolute, root, waiting, Body, isDocument, isHtml, isText, isOffice, isMarkdown, beforePresent]);
 
   useEffect(() => {
+    // The Markdown preview owns readiness while it renders or falls back to source.
+    if (isMarkdown) return;
     if (waiting || result.kind === 'vendor' || result.kind === 'unavailable') onReady?.();
-  }, [waiting, result.kind, onReady]);
+  }, [isMarkdown, waiting, result.kind, onReady]);
 
   if (isMarkdown) return h(MarkdownFilePreview, {
     key: JSON.stringify([file.absolute, file.line, root]), file, root, standalone: openImmediately,
